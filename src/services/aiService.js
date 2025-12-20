@@ -1,79 +1,47 @@
 // src/services/aiService.js
+require('dotenv').config();
+const { GoogleGenerativeAI } = require("@google/generative-ai");
 
-const classifyTask = (description, title) => {
-  // Combine title and description for better context
-  const text = `${title} ${description}`.toLowerCase();
+// Gemini Setup
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+const model = genAI.getGenerativeModel({ model: "gemini-flash-latest" }); // Flash model fast hai
 
-  // 1. Determine Category [cite: 71-78]
-  let category = "general";
-  const categoryKeywords = {
-    scheduling: ["meeting", "schedule", "call", "appointment", "deadline"],
-    finance: ["payment", "invoice", "bill", "budget", "cost", "expense"],
-    technical: ["bug", "fix", "error", "install", "repair", "maintain"],
-    safety: ["safety", "hazard", "inspection", "compliance", "ppe"],
-  };
+const classifyTask = async (title) => {
+  try {
+    // Prompt Engineering: Hum AI ko bol rahe hain ki JSON hi dena
+    const prompt = `
+      Analyze this task: "${title}".
+      Role: You are a smart task manager assistant.
+      
+      Output Requirement: Return ONLY a JSON object (no markdown, no backticks) with these fields:
+      1. "category": One of [Work, Personal, Health, Finance, Study, Urgent].
+      2. "priority": One of [High, Medium, Low] (Critical/Urgent tasks must be High).
+      3. "suggested_actions": A list of 2 short sub-tasks.
+      4. "description": A short polite summary.
 
-  for (const [cat, keywords] of Object.entries(categoryKeywords)) {
-    if (keywords.some((word) => text.includes(word))) {
-      category = cat;
-      break; // Stop at first match (or you can create a scoring system)
-    }
+      Example Input: "Server is down"
+      Example JSON: { "category": "Work", "priority": "High", "suggested_actions": ["Check logs", "Restart service"], "description": "Critical server issue detected." }
+    `;
+
+    const result = await model.generateContent(prompt);
+    const response = await result.response;
+    const text = response.text();
+
+    // Safayi: Kabhi kabhi AI markdown (```json ... ```) bhej deta hai, usse hatana padega
+    const cleanJson = text.replace(/```json|```/g, '').trim();
+    
+    return JSON.parse(cleanJson);
+
+  } catch (error) {
+    console.error("AI Error:", error);
+    // Fallback: Agar AI fail ho jaye (Internet issue), toh ye default return karo
+    return {
+      category: "General",
+      priority: "Medium",
+      suggested_actions: ["Review manually"],
+      description: "AI service unavailable, using default."
+    };
   }
-
-  // 2. Determine Priority [cite: 79-82]
-  let priority = "low";
-  const priorityKeywords = {
-    high: ["urgent", "asap", "immediately", "today", "critical", "emergency"],
-    medium: ["soon", "this week", "important"],
-  };
-
-  if (priorityKeywords.high.some((word) => text.includes(word))) {
-    priority = "high";
-  } else if (priorityKeywords.medium.some((word) => text.includes(word))) {
-    priority = "medium";
-  }
-
-  // 3. Suggested Actions based on Category [cite: 88-93]
-  const actionMap = {
-    scheduling: ["Block calendar", "Send invite", "Prepare agenda", "Set reminder"],
-    finance: ["Check budget", "Get approval", "Generate invoice", "Update records"],
-    technical: ["Diagnose issue", "Check resources", "Assign technician", "Document fix"],
-    safety: ["Conduct inspection", "File report", "Notify supervisor", "Update checklist"],
-    general: ["Review task", "Set deadline"],
-  };
-
-  const suggested_actions = actionMap[category] || actionMap["general"];
-
-  // 4. Basic Entity Extraction [cite: 83-87]
-  const extracted_entities = {
-    dates: extractDates(text),
-    people: extractPeople(text), // simple heuristic: looks for "with X" or "assign to X"
-  };
-
-  return {
-    category,
-    priority,
-    suggested_actions,
-    extracted_entities,
-  };
 };
-
-// Helper function for dates (Basic Regex)
-function extractDates(text) {
-  const dateRegex = /\b(\d{1,2}\/\d{1,2}|\d{4}-\d{2}-\d{2}|today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/g;
-  return text.match(dateRegex) || [];
-}
-
-// Helper function for people (Heuristic based on keywords "with", "by", "assign to")
-function extractPeople(text) {
-  const people = [];
-  // Matches "with John" or "assign to Sarah"
-  const regex = /(?:with|by|assign to)\s+([A-Za-z]+)/g; 
-  let match;
-  while ((match = regex.exec(text)) !== null) {
-    people.push(match[1]); // The name captured
-  }
-  return people;
-}
 
 module.exports = { classifyTask };

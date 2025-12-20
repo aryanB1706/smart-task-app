@@ -1,25 +1,35 @@
 const supabase = require('../config/supabaseClient');
-const { classifyTask } = require('../services/aiService');
+// Make sure path sahi ho
+const { classifyTask } = require('../services/aiService'); 
 
 exports.createTask = async (req, res) => {
   try {
     const { title, description, assigned_to, due_date } = req.body;
 
-    // STEP 1: Run the AI Classification Logic
-    const classification = classifyTask(description || "", title);
+    // 🔴 CHANGE IS HERE: "await" lagaya hai kyunki Gemini API time leti hai
+    // Hum Title aur Description dono bhej rahe hain taaki AI better samjhe
+    const textToAnalyze = `${title} ${description || ""}`;
+    
+    // AI se pucho (Wait karega jab tak jawab na aaye)
+    const classification = await classifyTask(textToAnalyze);
 
-    // STEP 2: Prepare data for Supabase [cite: 40-56]
+    // STEP 2: Prepare data for Supabase
     const newTask = {
       title,
       description,
       assigned_to,
       due_date,
       status: 'pending', // default
-      // Auto-filled fields
-      category: classification.category,
-      priority: classification.priority,
-      suggested_actions: classification.suggested_actions,
-      extracted_entities: classification.extracted_entities,
+      
+      // Auto-filled fields from Gemini AI Response
+      category: classification.category || 'General',
+      priority: classification.priority || 'Medium',
+      suggested_actions: classification.suggested_actions || [],
+      
+      // Note: Gemini wale code me humne entities nahi mangi thi, 
+      // isliye empty object bhej rahe taaki error na aaye
+      extracted_entities: classification.extracted_entities || {}, 
+      
       created_at: new Date()
     };
 
@@ -34,12 +44,12 @@ exports.createTask = async (req, res) => {
     res.status(201).json({ success: true, task: data[0] });
 
   } catch (err) {
+    console.error("Task Creation Error:", err); // Error log karana zaruri hai
     res.status(500).json({ success: false, error: err.message });
   }
 };
 
-
-
+// --- BAKI FUNCTIONS SAME RAHENGE (No Change Needed) ---
 
 // 4. DELETE TASK
 exports.deleteTask = async (req, res) => {
@@ -57,8 +67,6 @@ exports.deleteTask = async (req, res) => {
   }
 };
 
-
-
 exports.getAllTasks = async (req, res) => {
   try {
     const { page = 1, limit = 10, category, priority, status } = req.query;
@@ -69,7 +77,7 @@ exports.getAllTasks = async (req, res) => {
 
     let query = supabase
       .from('tasks')
-      .select('*', { count: 'exact' }); // Count bhi layenge total pages ke liye
+      .select('*', { count: 'exact' });
 
     // Filters
     if (category) query = query.eq('category', category);
@@ -98,7 +106,6 @@ exports.updateTask = async (req, res) => {
     const { id } = req.params;
     const updates = req.body;
 
-    // 1. Pehle Purana Data Lao (History ke liye)
     const { data: oldTask, error: fetchError } = await supabase
       .from('tasks')
       .select('*')
@@ -107,7 +114,6 @@ exports.updateTask = async (req, res) => {
     
     if (fetchError) throw new Error("Task not found");
 
-    // 2. Task Update karo
     const { data: updatedTask, error: updateError } = await supabase
       .from('tasks')
       .update(updates)
@@ -117,8 +123,7 @@ exports.updateTask = async (req, res) => {
 
     if (updateError) throw updateError;
 
-    // 3. History Entry Create karo (Audit Log)
-    // Sirf tab jab status change ho ya koi major update ho
+    // History Entry Logic (Same as before)
     if (updates.status && updates.status !== oldTask.status) {
         await supabase.from('task_history').insert([{
             task_id: id,
@@ -128,12 +133,11 @@ exports.updateTask = async (req, res) => {
             changed_at: new Date()
         }]);
     } else {
-        // General Update Log
          await supabase.from('task_history').insert([{
             task_id: id,
             action: 'updated',
-            old_value: oldTask, // Pura purana object
-            new_value: updatedTask, // Pura naya object
+            old_value: oldTask,
+            new_value: updatedTask,
             changed_at: new Date()
         }]);
     }
@@ -144,12 +148,8 @@ exports.updateTask = async (req, res) => {
   }
 };
 
-// ... (getTaskById aur deleteTask waise hi rahenge) ...
-// Lekin getTaskById mein history bhi fetch karni chahiye requirement ke hisab se:
-
 exports.getTaskById = async (req, res) => {
     try {
-      // Task aur uski History dono lao
       const { data: task, error } = await supabase
         .from('tasks')
         .select('*')
@@ -164,7 +164,7 @@ exports.getTaskById = async (req, res) => {
         .eq('task_id', req.params.id)
         .order('changed_at', { ascending: false });
 
-      res.json({ ...task, history }); // Task object ke andar history array
+      res.json({ ...task, history });
     } catch (err) {
       res.status(404).json({ error: "Task not found" });
     }
