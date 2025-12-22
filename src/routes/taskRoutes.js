@@ -16,7 +16,7 @@ const validateRequest = (schema) => {
     next();
   };
 };
-
+router.post('/tasks/preview', taskController.previewTask);
 // CREATE (Yahan Create Wala Schema lagega - Title Zaruri hai)
 router.post('/tasks', validateRequest(createTaskSchema), taskController.createTask);
 

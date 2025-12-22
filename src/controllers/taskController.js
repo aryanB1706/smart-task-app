@@ -2,53 +2,67 @@ const supabase = require('../config/supabaseClient');
 // Make sure path sahi ho
 const { classifyTask } = require('../services/aiService'); 
 
+// src/controllers/taskController.js
+
+// 1. UPDATE EXISTING CREATE TASK
 exports.createTask = async (req, res) => {
   try {
-    const { title, description, assigned_to, due_date } = req.body;
+    // category aur priority bhi extract karo body se
+    const { title, description, assigned_to, due_date, category, priority } = req.body;
 
-    // 🔴 CHANGE IS HERE: "await" lagaya hai kyunki Gemini API time leti hai
-    // Hum Title aur Description dono bhej rahe hain taaki AI better samjhe
-    const textToAnalyze = `${title} ${description || ""}`;
-    
-    // AI se pucho (Wait karega jab tak jawab na aaye)
-    const classification = await classifyTask(textToAnalyze);
+    let finalCategory = category;
+    let finalPriority = priority;
 
-    // STEP 2: Prepare data for Supabase
+    // Agar User ne Category/Priority nahi bheji, tabhi AI run karo
+    if (!finalCategory || !finalPriority) {
+        const textToAnalyze = `${title} ${description || ""}`;
+        const classification = await classifyTask(textToAnalyze);
+        finalCategory = classification.category || 'General';
+        finalPriority = classification.priority || 'Medium';
+    }
+
     const newTask = {
       title,
       description,
       assigned_to,
       due_date,
-      status: 'pending', // default
-      
-      // Auto-filled fields from Gemini AI Response
-      category: classification.category || 'General',
-      priority: classification.priority || 'Medium',
-      suggested_actions: classification.suggested_actions || [],
-      
-      // Note: Gemini wale code me humne entities nahi mangi thi, 
-      // isliye empty object bhej rahe taaki error na aaye
-      extracted_entities: classification.extracted_entities || {}, 
-      
+      status: 'pending',
+      category: finalCategory, // User value or AI value
+      priority: finalPriority, // User value or AI value
       created_at: new Date()
     };
 
-    // STEP 3: Save to DB
     const { data, error } = await supabase
       .from('tasks')
       .insert([newTask])
       .select();
 
     if (error) throw error;
-
     res.status(201).json({ success: true, task: data[0] });
 
   } catch (err) {
-    console.error("Task Creation Error:", err); // Error log karana zaruri hai
+    console.error("Task Creation Error:", err);
     res.status(500).json({ success: false, error: err.message });
   }
 };
 
+// 2. ADD NEW PREVIEW FUNCTION (Last me add kar dena)
+exports.previewTask = async (req, res) => {
+  try {
+    const { title, description } = req.body;
+    const textToAnalyze = `${title} ${description || ""}`;
+    
+    // Sirf classify karo, save mat karo
+    const classification = await classifyTask(textToAnalyze);
+    
+    res.json({
+        category: classification.category || 'General',
+        priority: classification.priority || 'Medium'
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+};
 // --- BAKI FUNCTIONS SAME RAHENGE (No Change Needed) ---
 
 // 4. DELETE TASK
